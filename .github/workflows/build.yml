@@ -20,7 +20,9 @@ jobs:
           - { name: "Linux-x64",         os: ubuntu-latest, arch: x64 }
           - { name: "Linux-ARM64",       os: ubuntu-24.04-arm, arch: arm64 }
           - { name: "Windows-x64",       os: windows-latest, arch: x64 }
-          # - { name: "Windows-ARM64",     os: windows-latest-arm64, arch: arm64  }
+          # The Windows ARM64 runner label is windows-11-arm (there is
+          # no windows-latest-arm64); it currently carries VS2026.
+          - { name: "Windows-ARM64",     os: windows-11-arm, arch: arm64 }
           - { name: "macOS (ARM64)",     os: macos-26, arch: arm64 }
 
     steps:
@@ -44,7 +46,7 @@ jobs:
         uses: jurplel/install-qt-action@v4.4.1
         with:
           version: '6.11.3'
-          arch: ${{ matrix.config.os == 'windows-latest' && 'win64_msvc2022_64' || (matrix.config.os == 'windows-latest-arm64' && 'win64_msvc2022_arm64' || '') }}
+          arch: ${{ matrix.config.os == 'windows-latest' && 'win64_msvc2022_64' || (matrix.config.os == 'windows-11-arm' && 'win64_msvc2022_arm64' || '') }}
           cache: true
           aqtsource: git+https://github.com/miurahr/aqtinstall.git@076e1659807d0b362a3ed684d54c2e9c775eb9c7
 
@@ -66,7 +68,14 @@ jobs:
       - name: Configure CMake
         run: |
           if [ "${{ runner.os }}" == "Windows" ]; then
-            cmake -B build -DCMAKE_BUILD_TYPE=Release -DGIT_SHA=${{ steps.git-sha.outputs.sha }}
+            # -A ARM64 pins the Visual Studio generator platform to the
+            # Qt arm64 libraries' architecture, rather than relying on
+            # the host default. The x64 leg keeps the x64 default.
+            if [ "${{ matrix.config.arch }}" == "arm64" ]; then
+              cmake -B build -A ARM64 -DCMAKE_BUILD_TYPE=Release -DGIT_SHA=${{ steps.git-sha.outputs.sha }}
+            else
+              cmake -B build -DCMAKE_BUILD_TYPE=Release -DGIT_SHA=${{ steps.git-sha.outputs.sha }}
+            fi
           else
             cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCPACK_PACKAGE_VERSION_SUFFIX=${{ steps.git-sha.outputs.sha }}
           fi
@@ -74,6 +83,23 @@ jobs:
 
       - name: Build
         run: cmake --build build --config Release
+
+      # CPack's WIX generator needs WiX v3's candle/light. The x64
+      # Windows images ship WiX, the ARM64 image does not (and CPack
+      # does not find it there: "Could not find the WiX candle
+      # executable"), so install the same v3.14.1 binaries on every
+      # Windows leg - deterministic, and the x86 candle.exe runs fine
+      # under ARM64's x64 emulation. WiX v4/v5 will not do: CPack's
+      # generator drives the v3 candle/light command lines.
+      - name: Install WiX (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $wixDir = Join-Path $env:RUNNER_TEMP "wix314"
+          Invoke-WebRequest -Uri "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip" -OutFile (Join-Path $env:RUNNER_TEMP "wix314-binaries.zip")
+          Expand-Archive -Path (Join-Path $env:RUNNER_TEMP "wix314-binaries.zip") -DestinationPath $wixDir -Force
+          if (!(Test-Path (Join-Path $wixDir "candle.exe"))) { throw "candle.exe not found after extracting WiX" }
+          Add-Content -Path $env:GITHUB_PATH -Value $wixDir
+        shell: pwsh
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
