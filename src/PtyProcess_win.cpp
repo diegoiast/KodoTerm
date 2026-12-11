@@ -9,6 +9,35 @@
 // Define necessary types if building on older SDKs or mingw that might lack them
 // But assuming standard modern environment.
 
+// Quote one argument so that CommandLineToArgvW / the MSVC CRT split it back into exactly the
+// same string. Only needed when the argument is empty or contains a space, tab or double quote.
+static QString quoteWindowsArg(const QString &arg) {
+    if (!arg.isEmpty() && !arg.contains(' ') && !arg.contains('\t') && !arg.contains('"')) {
+        return arg;
+    }
+    QString out = QStringLiteral("\"");
+    int backslashes = 0;
+    for (QChar ch : arg) {
+        if (ch == '\\') {
+            ++backslashes;
+            continue;
+        }
+        if (ch == '"') {
+            // Backslashes before a quote must be doubled, and the quote itself escaped.
+            out += QString(backslashes * 2 + 1, QChar('\\'));
+            out += '"';
+        } else {
+            out += QString(backslashes, QChar('\\'));
+            out += ch;
+        }
+        backslashes = 0;
+    }
+    // Trailing backslashes would otherwise escape our closing quote.
+    out += QString(backslashes * 2, QChar('\\'));
+    out += '"';
+    return out;
+}
+
 class PtyProcessWin::ReaderThread : public QThread {
   public:
     ReaderThread(HANDLE hPipe, PtyProcessWin *parent) : m_hPipe(hPipe), m_parent(parent) {}
@@ -106,12 +135,9 @@ bool PtyProcessWin::start(const QSize &size) {
 
     // Command Line
     QString programNative = QDir::toNativeSeparators(m_program);
-    QString cmd = programNative;
-    if (cmd.contains(' ')) {
-        cmd = "\"" + cmd + "\"";
-    }
+    QString cmd = quoteWindowsArg(programNative);
     for (const auto &arg : m_arguments) {
-        cmd += " " + arg; // Simple quoting might be needed
+        cmd += " " + quoteWindowsArg(arg);
     }
 
     // Working directory
