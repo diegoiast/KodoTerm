@@ -18,7 +18,7 @@ jobs:
           - { name: "Linux (ARM64)",     os: ubuntu-24.04-arm, arch: arm64 }
           - { name: "Windows (x64)",     os: windows-latest, arch: x64 }
           # - { name: "Windows (ARM64)",   os: windows-latest-arm64, arch: arm64  }
-          - { name: "macOS (ARM64)",     os: macos-14, arch: arm64 }
+          - { name: "macOS (ARM64)",     os: macos-26, arch: arm64 }
 
     steps:
       - uses: actions/checkout@v4
@@ -28,13 +28,22 @@ jobs:
         run: echo "sha=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
         shell: bash
 
+      # Same setup as codepointer's build.yml: a pinned Python 3.11, so
+      # aqtinstall does not pick up the WindowsApps python stub
+      # (EACCES on stat) or a too-new system Python; and aqtinstall
+      # from git at a commit that knows Qt 6.11.3 - the released
+      # aqtinstall (3.3.0) does not, and its install step fails.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
       - name: Install Qt
         id: install-qt
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@v4.4.1
         with:
-          version: '6.8.1'
+          version: '6.11.3'
           arch: ${{ matrix.config.os == 'windows-latest' && 'win64_msvc2022_64' || (matrix.config.os == 'windows-latest-arm64' && 'win64_msvc2022_arm64' || '') }}
           cache: true
+          aqtsource: git+https://github.com/miurahr/aqtinstall.git@076e1659807d0b362a3ed684d54c2e9c775eb9c7
 
       - name: Install Linux Deps
         if: runner.os == 'Linux'
