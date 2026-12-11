@@ -5,6 +5,7 @@ on:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+  workflow_dispatch:
 
 jobs:
   build:
@@ -14,10 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - { name: "Linux (x64)",       os: ubuntu-latest, arch: x64 }
-          - { name: "Linux (ARM64)",     os: ubuntu-24.04-arm, arch: arm64 }
-          - { name: "Windows (x64)",     os: windows-latest, arch: x64 }
-          # - { name: "Windows (ARM64)",   os: windows-latest-arm64, arch: arm64  }
+          # Linux/Windows names carry no spaces: they become artifact
+          # names verbatim (KodoTerm-<name>-Installer) below.
+          - { name: "Linux-x64",         os: ubuntu-latest, arch: x64 }
+          - { name: "Linux-ARM64",       os: ubuntu-24.04-arm, arch: arm64 }
+          - { name: "Windows-x64",       os: windows-latest, arch: x64 }
+          # - { name: "Windows-ARM64",     os: windows-latest-arm64, arch: arm64  }
           - { name: "macOS (ARM64)",     os: macos-26, arch: arm64 }
 
     steps:
@@ -152,3 +155,149 @@ jobs:
         with:
           name: KodoTerm-${{ matrix.config.name }}-Portable
           path: "*.zip"
+
+  # FreeBSD is a second job (matrixed over arch/release below), not
+  # matrix entries in `build` above: GitHub has no FreeBSD runner, so
+  # it builds inside a QEMU FreeBSD VM (vmactions/freebsd-vm) on an
+  # Ubuntu host runner (matrix.host). A leg in the native matrix would
+  # still run install-qt-action and the host configure/package steps,
+  # none of which work for/in a VM, and would share the native legs'
+  # job timeout. The amd64 guest runs under KVM on its x86_64 host at
+  # near-native speed. The aarch64 guest's host is an ARM runner
+  # (ubuntu-26.04-arm) - an experiment: GitHub's ARM runners expose no
+  # /dev/kvm, so the guest is still QEMU TCG-emulated there, just
+  # ARM-on-ARM instead of ARM-on-x86_64. If timings show no win over
+  # emulating on ubuntu-26.04, revert that entry's host. Either way
+  # the leg is slow, hence the generous timeout below (fail-fast is
+  # off so one slow or failed leg cannot lose the other's tarball).
+  #
+  # Hosts are pinned to ubuntu-26.04 / ubuntu-26.04-arm rather than
+  # -latest. That combination needs a current vmactions/freebsd-vm:
+  # Ubuntu 26.04's edk2 hangs the aarch64 firmware boot under
+  # `-cpu max`, which anyvm 0.7.2 (vmactions v1.5.8+) works around by
+  # booting the 24.04 edk2 build on new images - vmactions' own test
+  # matrix runs on ubuntu-26.04{,-arm}. Keep the @v1 floating tag (or
+  # any newer v1.x): pinning an older v1.x would re-break aarch64
+  # boots on 26.04 hosts.
+  #
+  # Inside the VM, Qt comes from FreeBSD's own packages (qt6-base) -
+  # aqtinstall has no FreeBSD binaries. The Qt version is therefore
+  # whatever FreeBSD ships, not the pinned version used above. Qt is
+  # *not* bundled into the tarball (unlike codepointer's FreeBSD
+  # tarball, which deploys Qt itself): it needs qt6-base from the
+  # target machine's packages, like a ports build would. Scripts
+  # inside the VM run under FreeBSD's sh, not bash.
+  #
+  # Newest 14.x is used ("14" resolves to the newest matching 14.x;
+  # 14.0 had no aarch64 image): building on the oldest supported
+  # branch means the tarball also runs on newer FreeBSD versions, not
+  # only on the one it was built on. Bump when 14 reaches end of life.
+  #
+  # To test another FreeBSD version later, add include entries below
+  # with a different release (e.g. release: "15") and a `name` that
+  # says so (e.g. "FreeBSD-amd64-15") so artifact names stay
+  # distinct - first check the vmactions/freebsd-vm release table has
+  # an aarch64 image for it. Naming follows the Linux artifacts above
+  # (kodo-<os>-<arch>-<sha>): kodo-freebsd-<asset_arch>-<sha>.tar.gz,
+  # containing the install tree under a directory of the same name
+  # (bin/KodoShell, share/...). vm_arch is vmactions' name for the
+  # guest, guest_arch is what `uname -m` says inside it (amd64/arm64),
+  # asset_arch is the name in the archive (matching the Linux ones),
+  # host is the runs-on label of the machine the VM runs on.
+  build-freebsd:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.host }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # FreeBSD names carry no spaces either: they become artifact
+          # names verbatim (KodoTerm-<name>-Installer) below.
+          - { name: "FreeBSD-amd64",  host: ubuntu-26.04,      vm_arch: x86_64,  guest_arch: amd64, asset_arch: amd64, release: "14" }
+          - { name: "FreeBSD-ARM64",  host: ubuntu-26.04-arm,  vm_arch: aarch64, guest_arch: arm64, asset_arch: arm64, release: "14" }
+    # The aarch64 leg is QEMU-emulated (no KVM on either host for an
+    # aarch64 guest): slow, and qt6-base plus a
+    # from-source build inside the VM is not quick. 240 minutes matches
+    # codepointer's FreeBSD workflow; this build is far smaller than
+    # codepointer's, so it should normally finish well inside it (and
+    # the amd64 leg, under KVM, far quicker still).
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get short git SHA
+        id: git-sha
+        run: echo "sha=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+        shell: bash
+
+      - name: Build on FreeBSD (${{ matrix.asset_arch }})
+        id: freebsd-vm
+        uses: vmactions/freebsd-vm@v1
+        with:
+          arch: ${{ matrix.vm_arch }}
+          release: ${{ matrix.release }}
+          mem: 8192
+          # Local files are synced into the VM before, and back from it
+          # after, this step, so the tarball created inside the VM is on
+          # the host for the upload step below.
+          sync: rsync
+          envs: 'SHA ASSET_ARCH GUEST_ARCH'
+          # Cache the VM image after prepare, so later runs restore it
+          # and skip the pkg install entirely (prepare is all-or-
+          # nothing). The suffix is a hash of the prepare script:
+          # editing .github/freebsd-prepare.sh discards the cached
+          # image and re-prepares. The image key also incorporates
+          # arch/release, so legs do not collide. First (cache-miss)
+          # run pays the prepare plus the image upload.
+          cache-after-prepare: true
+          cache-after-prepare-key-suffix: deps-${{ hashFiles('.github/freebsd-prepare.sh') }}
+          prepare: |
+            sh .github/freebsd-prepare.sh
+          run: |
+            set -eu
+            echo "FreeBSD $(freebsd-version) $(uname -m)"
+            # Inside the VM uname -m says what guest_arch says (amd64
+            # or arm64). Refuse anything else so an artifact can never
+            # be silently mislabelled.
+            case "$(uname -m)" in
+              "$GUEST_ARCH") ;;
+              *) echo "VM arch $(uname -m) is not $GUEST_ARCH" >&2; exit 1 ;;
+            esac
+
+            # cc/c++ is the base-system Clang - the compiler FreeBSD ports
+            # build with. forkpty() needs no help here: KodoTerm includes
+            # <libutil.h> and links util itself on FreeBSD.
+            cmake -B build/freebsd -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_C_COMPILER=cc \
+              -DCMAKE_CXX_COMPILER=c++ \
+              -DCPACK_PACKAGE_VERSION_SUFFIX="$SHA"
+
+            cmake --build build/freebsd --parallel
+
+            # Stage the install tree (bin/KodoShell + share/) and tar it
+            # up. The tarball is created at the workspace root, where the
+            # rsync back to the host picks it up for the upload below.
+            STAGE="dist/kodo-freebsd-${ASSET_ARCH}-${SHA}"
+            cmake --install build/freebsd --prefix "$STAGE"
+            cp README.md LICENSE "$STAGE/"
+            ARCHIVE="kodo-freebsd-${ASSET_ARCH}-${SHA}.tar.gz"
+            tar -czf "$ARCHIVE" -C dist "kodo-freebsd-${ASSET_ARCH}-${SHA}"
+            ls -lh "$ARCHIVE"
+            ls "$STAGE"
+        env:
+          SHA: ${{ steps.git-sha.outputs.sha }}
+          ASSET_ARCH: ${{ matrix.asset_arch }}
+          GUEST_ARCH: ${{ matrix.guest_arch }}
+
+      - name: Report prepare cache
+        run: echo "cache-after-prepare-hit=${{ steps.freebsd-vm.outputs.cache-after-prepare-hit }}"
+        shell: bash
+
+      - name: Upload tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: KodoTerm-${{ matrix.name }}-Installer
+          path: kodo-freebsd-*.tar.gz
+          if-no-files-found: error
+

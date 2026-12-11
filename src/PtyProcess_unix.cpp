@@ -5,8 +5,13 @@
 
 #include <QCoreApplication>
 #include <QDebug>
-#if defined(__APPLE__) || defined(__FreeBSD__)
+// forkpty() is declared in a different header per platform: <util.h> on
+// macOS and NetBSD/OpenBSD, <libutil.h> on FreeBSD/DragonFly (which have
+// no util.h), and <pty.h> in glibc.
+#if defined(__APPLE__) || defined(__NetBSD__) || defined(__OpenBSD__)
 #include <util.h>
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
+#include <libutil.h>
 #else
 #include <pty.h>
 #endif
