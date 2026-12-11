@@ -56,8 +56,8 @@ if(UNIX)
         src/PtyProcess_unix.cpp
         src/PtyProcess_unix.h
     )
-    # Check for util library (needed for forkpty on some systems)
-    #find_library(UTIL_LIB util)
+    # forkpty() lives in libutil on the BSDs (linked below, once the
+    # KodoTerm target exists); elsewhere it is in libc (macOS, glibc).
 elseif(WIN32)
     list(APPEND KODOTERM_SOURCES
         src/PtyProcess_win.cpp
@@ -77,6 +77,13 @@ target_link_libraries(KodoTerm PUBLIC
     Qt6::Widgets
     vterm
 )
+
+# forkpty() is in libutil (-lutil) on FreeBSD/DragonFly/NetBSD/OpenBSD,
+# so consumers (e.g. a top-level project) do not have to add it to their
+# linker flags themselves. macOS and glibc have it in libc.
+if(CMAKE_SYSTEM_NAME MATCHES "^(FreeBSD|DragonFly|NetBSD|OpenBSD)$")
+    target_link_libraries(KodoTerm PRIVATE util)
+endif()
 
 
 if(BUILD_EXAMPLES)

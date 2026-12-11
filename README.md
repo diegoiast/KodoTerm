@@ -16,12 +16,13 @@ A free C++ Qt6 widget that embeds a terminal emulator using `libvterm`.
 - **Mouse integration**: Double/tripple click support (selection), clicks are 
   also sent to the applications.
 - **Visual bell**: can make a sound, or blink the screen.
+- Compiled and tested on Linux/Windows/freeBSD (arm64 and x86).
 
 ## Prerequisites
 
 - C++20 compiler
 - CMake 3.24+
-- Qt6 (Core, Gui, Widgets)
+- Qt6 (Core, Gui, Widgets) - CI tests against Qt 6.11, but 6.8 should work.
 
 > *Note for Windows developers*
 >
@@ -68,3 +69,4 @@ MIT
 ## Author
 
 Diego Iastrubni <diegoiast@gmail.com>
+
