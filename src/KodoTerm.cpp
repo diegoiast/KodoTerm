@@ -749,7 +749,7 @@ void KodoTerm::renderToBackbuffer() {
                     cell.width = 1;
                 }
             } else {
-                vterm_screen_get_cell(m_vtermScreen, {r, c}, &cell);
+                vterm_screen_get_cell(m_vtermScreen, {absR - sb, c}, &cell);
             }
             if (cell.width == 0) {
                 continue;
